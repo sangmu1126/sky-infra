@@ -78,7 +78,11 @@ resource "aws_ecs_task_definition" "build_consumer" {
     operating_system_family = "LINUX"
     cpu_architecture        = "X86_64"
   }
-  container_definitions = jsonencode([{
+  dynamic "volume" {
+    for_each = local.database_build_enabled ? [1] : []
+    content { name = "database-build-scratch" }
+  }
+  container_definitions = jsonencode(concat([{
     name    = "build-consumer", image = var.build_worker_image, essential = true, user = "65534:65534", readonlyRootFilesystem = true
     command = ["worker", "--mode", "build", "--deploy-built-image", "--interval", "5"]
     environment = [for name, value in merge(local.state_environment, local.security_runtime_environment, {
@@ -88,14 +92,24 @@ resource "aws_ecs_task_definition" "build_consumer" {
       SKY_GITHUB_APP_ID          = var.hosted_build_consumer.app_id, SKY_GITHUB_INSTALLATION_ID = var.hosted_build_consumer.installation_id
       SKY_REQUIRE_SIGNED_BUILDS  = "true", SKY_BUILD_SIGNING_TRUST_JSON = var.hosted_build_consumer.signing_trust_json
       SKY_REQUIRE_EFFECT_BUDGETS = "true"
-    }, var.enable_scoped_deployments ? { SKY_DEPLOYMENT_ROLE_JSON = jsonencode(local.deployment_role_registration) } : {}) : { name = name, value = value }]
+    }, var.enable_scoped_deployments ? { SKY_DEPLOYMENT_ROLE_JSON = jsonencode(local.deployment_role_registration) } : {}, local.database_build_worker_environment) : { name = name, value = value }]
     secrets          = [{ name = "SKY_GITHUB_APP_PRIVATE_KEY", valueFrom = aws_secretsmanager_secret.github_app[0].arn }]
-    mountPoints      = [], portMappings = [], systemControls = [], volumesFrom = []
+    mountPoints      = local.database_build_enabled ? [{ sourceVolume = "database-build-scratch", containerPath = "/scratch", readOnly = false }] : []
+    dependsOn        = local.database_build_enabled ? [{ containerName = "prepare-scratch", condition = "SUCCESS" }] : []
+    portMappings     = [], systemControls = [], volumesFrom = []
     linuxParameters  = { capabilities = { add = [], drop = ["ALL"] } }
     healthCheck      = { command = ["CMD", "python", "-c", "pass"], interval = 30, timeout = 5, retries = 1 }
     stopTimeout      = 120
     logConfiguration = { logDriver = "awslogs", options = { awslogs-group = aws_cloudwatch_log_group.build_worker[0].name, awslogs-region = var.region, awslogs-stream-prefix = "consumer" } }
-  }])
+    }], local.database_build_enabled ? [{
+    name            = "prepare-scratch", image = var.build_worker_image, essential = false,
+    user            = "0:0", readonlyRootFilesystem = true,
+    entryPoint      = ["python", "-c"],
+    command         = ["import os; os.makedirs('/scratch/work', mode=0o1777, exist_ok=True); os.chmod('/scratch/work', 0o1777)"],
+    mountPoints     = [{ sourceVolume = "database-build-scratch", containerPath = "/scratch", readOnly = false }],
+    portMappings    = [], systemControls = [], volumesFrom = [],
+    linuxParameters = { capabilities = { add = [], drop = ["ALL"] } }
+  }] : []))
 }
 resource "aws_ecs_service" "build_consumer" {
   count                              = local.build_consumer_enabled ? 1 : 0
@@ -114,7 +128,7 @@ resource "aws_ecs_service" "build_consumer" {
   }
   network_configuration {
     subnets          = [aws_subnet.build_worker[0].id]
-    security_groups  = [aws_security_group.build_worker[0].id]
+    security_groups  = concat([aws_security_group.build_worker[0].id], local.database_build_enabled ? [module.workload_pool[0].runtime_security_group_id] : [])
     assign_public_ip = true
   }
   depends_on = [aws_iam_role_policy.build_consumer_execution, aws_iam_role_policy.build_consumer_deployment, aws_iam_role_policy.build_worker, aws_route_table_association.build_worker, aws_vpc_security_group_ingress_rule.database_from_build_worker]

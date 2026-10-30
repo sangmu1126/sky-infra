@@ -15,6 +15,7 @@ variables {
   hosted_build_consumer             = null
   security_effect_budget_json       = null
   enable_scoped_deployments         = false
+  hosted_database_build             = null
   enable_shared_workload_pool       = false
   aws_account_id                    = "123456789012"
   enable_public_api                 = false
@@ -136,5 +137,42 @@ run "scoped_worker_cannot_bypass_application_session" {
   assert {
     condition     = length([for p in local.broker_deployment_permissions : p if p.Sid == "CreateOwnedStatelessService" && p.Condition.StringEquals["aws:RequestTag/sky-application"] == "$${aws:PrincipalTag/sky:ApplicationId}"]) == 1
     error_message = "Service ownership tags must match the authenticated application session."
+  }
+}
+
+run "database_preparation_preserves_worker_and_builder_boundaries" {
+  command = apply
+  variables {
+
+    enable_ssm_bridge             = true
+    ssm_bridge_ami_id             = "ami-0123456789abcdef0"
+    enable_outbox_service         = true
+    outbox_service_image          = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/sky-platform@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    enable_build_worker_role      = true
+    enable_build_worker_preflight = true
+    build_worker_image            = "123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/sky-platform@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    build_worker_builder_sha      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    build_worker_platform_sha     = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    builder_signing_key_arn       = "arn:aws:kms:ap-northeast-2:123456789012:key/00000000-0000-4000-8000-000000000001"
+    security_effect_budget_json   = jsonencode({ version = 2, expires_at = "2099-01-01T00:00:00Z", source = "synthetic mock policy", limits = {}, effects = {} })
+    hosted_build_consumer = {
+      app_id             = "12345", installation_id = "67890", desired_count = 0
+      signing_trust_json = jsonencode({ version = 1, key_arn = "arn:aws:kms:ap-northeast-2:123456789012:key/00000000-0000-4000-8000-000000000001", public_key_der_base64 = "synthetic-mock-key" })
+    }
+    enable_scoped_deployments   = true
+    enable_shared_workload_pool = true
+    hosted_database_build       = { policy_json = jsonencode({ version = 1, account_id = "123456789012", region = "ap-northeast-2", organization_id = "personal", allowed_users = ["owner"], pool_id = "personal", instance_id = "sky-personal-workload-pool", configuration_digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", expires_at = "2099-01-01T00:00:00Z" }) }
+  }
+  assert {
+    condition     = length(aws_iam_policy.workload_execution_boundary) == 1 && length(aws_iam_role_policy.build_database_preparation) == 1 && length(aws_subnet.workload_application) == 2
+    error_message = "Trusted DB execution needs explicit boundary, worker permissions and two isolated workload subnets."
+  }
+  assert {
+    condition     = alltrue([for p in jsondecode(aws_iam_policy.workload_execution_boundary[0].policy).Statement : !contains(p.Action, "iam:PassRole") && !contains(p.Action, "iam:CreateRole")]) && length([for p in jsondecode(aws_iam_role_policy.build_database_preparation[0].policy).Statement : p if try(p.Sid == "PolicyOnlyWithinMandatoryBoundary" && p.Condition.StringEquals["iam:PermissionsBoundary"] == aws_iam_policy.workload_execution_boundary[0].arn, false)]) == 1
+    error_message = "Application execution cannot change IAM, and worker policy writes require the mandatory boundary."
+  }
+  assert {
+    condition     = length([for p in jsondecode(aws_iam_role_policy.build_database_preparation[0].policy).Statement : p if try(p.Sid == "SeparateImmutableDatabaseReceipts" && endswith(p.Resource, "/database-preparations/personal/*/*.json"), false)]) == 1 && jsondecode(aws_ecs_task_definition.build_consumer[0].container_definitions)[0].readonlyRootFilesystem && length(jsondecode(aws_ecs_task_definition.build_consumer[0].container_definitions)[0].mountPoints) == 1
+    error_message = "Database receipts must remain outside builder output paths; scratch contains no host socket."
   }
 }

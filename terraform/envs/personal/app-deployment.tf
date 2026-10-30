@@ -41,7 +41,9 @@ locals {
     { Sid = "PassCoreExecutionRoleToTasks", Effect = "Allow", Action = ["iam:PassRole"], Resource = data.aws_cloudformation_stack.build_consumer_core[0].outputs.ExecutionRoleArn, Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } } },
     { Sid = "PassOnlyCoreRolesToExpress", Effect = "Allow", Action = ["iam:PassRole"], Resource = [data.aws_cloudformation_stack.build_consumer_core[0].outputs.ExecutionRoleArn, data.aws_cloudformation_stack.build_consumer_core[0].outputs.InfrastructureRoleArn], Condition = { StringEquals = { "iam:PassedToService" = "ecs.amazonaws.com" } } }
 
-    , { Sid = "PassOwnedDatabaseExecutionRole", Effect = "Allow", Action = ["iam:PassRole"], Resource = "arn:aws:iam::${var.aws_account_id}:role/sky-workload-$${aws:PrincipalTag/sky:JobId}", Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "ecs.amazonaws.com"] } } },
+    , { Sid = "ReadOnlyTaskInventory", Effect = "Allow", Action = ["ecs:ListTasks"], Resource = "*", Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${var.region}:${var.aws_account_id}:cluster/default" } } },
+    { Sid = "ReadOnlyDefaultTasks", Effect = "Allow", Action = ["ecs:DescribeTasks"], Resource = "arn:aws:ecs:${var.region}:${var.aws_account_id}:task/default/*" },
+    { Sid = "PassOwnedDatabaseExecutionRole", Effect = "Allow", Action = ["iam:PassRole"], Resource = "arn:aws:iam::${var.aws_account_id}:role/sky-workload-$${aws:PrincipalTag/sky:JobId}", Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "ecs.amazonaws.com"] } } },
     { Sid = "OnlyRegisteredRegion", Effect = "Deny", NotAction = ["sts:GetCallerIdentity"], Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = var.region } } }
   ]) : "[]")
   deployment_tag_keys    = ["sky:OrganizationId", "sky:ApplicationId", "sky:DeploymentToken", "sky:JobId", "sky:Workspace"]

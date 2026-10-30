@@ -15,7 +15,7 @@ locals {
         user_id = member.user_id, organization_id = "personal", role = member.role, enabled = true
       }]
     })
-  }) : {}
+  }, local.database_build_api_environment) : {}
 }
 resource "aws_subnet" "public_api_task" {
   count                   = var.enable_public_api ? 1 : 0
