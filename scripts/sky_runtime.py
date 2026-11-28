@@ -10,6 +10,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from sky_database_archive import read_archive, remove_archived, restore_archived
+
 
 ACCOUNT = "265233844540"
 REGION = "ap-northeast-2"
@@ -192,11 +194,14 @@ def apply_mode(env, mode, directory, *, dry_run=False, before_apply=None):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("pause", "resume", "check"))
+    cli.add_argument("action", choices=("pause", "resume", "check", "archive-databases", "check-archive-restore"))
     cli.add_argument("--profile", default="default")
     cli.add_argument("--mode", choices=("active", "maintenance", "parked"), default="maintenance",
                      help="Terraform mode to validate with check")
+    cli.add_argument("--archive-date", help="YYYYMMDD suffix of both verified manual RDS snapshots")
     args = cli.parse_args()
+    if args.action == "archive-databases" and not re.fullmatch(r"[0-9]{8}", args.archive_date or ""):
+        cli.error("archive-databases requires --archive-date YYYYMMDD")
     env = {
         key: value for key, value in os.environ.items()
         if not key.startswith(("TF_CLI_ARGS", "AWS_ENDPOINT_URL"))
@@ -207,6 +212,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sky-runtime-") as directory:
         if args.action == "check":
             apply_mode(env, args.mode, directory, dry_run=True)
+        elif args.action == "check-archive-restore":
+            if not restore_archived(aws, terraform, env, ROOT, directory, ACCOUNT, REGION, dry_run=True):
+                cli.error("Personal Sky DB archive is not active.")
+        elif args.action == "archive-databases":
+            mode = json.loads(MODE_FILE.read_text()).get("sky_runtime_mode")
+            if mode != "parked":
+                cli.error("Sky must be parked before archiving its RDS instances.")
+            clusters = aws(env, "ecs", "describe-clusters", "--clusters", "default", "sky-personal-outbox")
+            if clusters["failures"] or len(clusters["clusters"]) != 2 or any(
+                cluster["runningTasksCount"] or cluster["pendingTasksCount"]
+                for cluster in clusters["clusters"]
+            ):
+                cli.error("Sky ECS tasks must be stopped before archiving.")
+            verify_services(env, 0)
+            remove_archived(aws, env, ROOT, ACCOUNT, REGION, args.archive_date)
+            print("Sky RDS 두 대가 삭제됐습니다. 스냅샷 복원 경로가 보존됐습니다.", flush=True)
         elif args.action == "pause":
             saved = json.loads(MODE_FILE.read_text()) if MODE_FILE.exists() else {}
             mode = "parked" if saved.get("sky_runtime_mode") == "parked" else "maintenance"
@@ -214,15 +235,20 @@ def main():
             wait_for_page(origin, maintenance=True)
             if mode == "maintenance":
                 apply_mode(env, "parked", directory)
-            power_databases(env, active=False)
+            if read_archive(ROOT, ACCOUNT, REGION) is None:
+                power_databases(env, active=False)
             power_bridge(env, active=False)
             print("Sky 중지 및 점검 페이지 확인 완료.", flush=True)
         else:
             def start_dependencies():
-                power_databases(env, active=True)
+                if not restore_archived(aws, terraform, env, ROOT, directory, ACCOUNT, REGION):
+                    power_databases(env, active=True)
                 power_bridge(env, active=True)
 
-            origin = apply_mode(env, "active", directory, before_apply=start_dependencies)
+            # Restoring RDS changes the remote state. Replan the edge afterwards.
+            apply_mode(env, "active", directory, dry_run=True)
+            start_dependencies()
+            origin = apply_mode(env, "active", directory)
             scale_services(env, 1)
             wait_for_page(origin, maintenance=False)
             print(f"Sky 복구 확인 완료: {origin}/ready", flush=True)

@@ -91,6 +91,8 @@ module "state_db" {
   multi_az                  = var.state_db_multi_az
   max_allocated_storage_gib = 40
   backup_retention_days     = 7
+  restore_snapshot_id       = var.sky_db_restore_snapshots.state
+  archive_frozen            = var.sky_db_archive_frozen
 }
 
 module "artifacts" {

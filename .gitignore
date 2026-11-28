@@ -27,4 +27,6 @@ ansible/**/sky_deploy_key*
 ansible/**/.venv/
 # Local operational mode for the personal Sky Terraform backend.
 /terraform/envs/personal/sky-runtime.auto.tfvars.json
+/terraform/envs/personal/sky-database-archive.auto.tfvars.json
+/terraform/envs/personal/sky-database-archive.json
 /terraform/envs/personal/.sky-runtime-*

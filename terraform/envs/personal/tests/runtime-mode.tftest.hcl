@@ -82,3 +82,56 @@ run "restore_returns_to_original_origin" {
     error_message = "Recovery must retain the existing distribution and Cognito client."
   }
 }
+
+run "archived_databases_reject_plain_apply" {
+  command = plan
+  module {
+    source = "../../modules/state-db"
+  }
+  variables {
+    name_prefix       = "sky-personal"
+    data_subnet_ids   = ["subnet-11111111", "subnet-22222222"]
+    security_group_id = "sg-11111111"
+    archive_frozen    = true
+  }
+  expect_failures = [aws_db_instance.this]
+}
+
+run "state_database_restore_uses_snapshot" {
+  command = plan
+  module {
+    source = "../../modules/state-db"
+  }
+  variables {
+    name_prefix         = "sky-personal"
+    data_subnet_ids     = ["subnet-11111111", "subnet-22222222"]
+    security_group_id   = "sg-11111111"
+    instance_class      = "db.t4g.micro"
+    multi_az            = false
+    restore_snapshot_id = "sky-personal-state-archive-20261129"
+  }
+  assert {
+    condition     = aws_db_instance.this.snapshot_identifier == var.restore_snapshot_id && aws_db_instance.this.deletion_protection && aws_db_instance.this.manage_master_user_password && !aws_db_instance.this.publicly_accessible
+    error_message = "Recovery must use the pinned snapshot with private access and deletion protection."
+  }
+}
+
+run "workload_database_restore_uses_snapshot" {
+  command = plan
+  module {
+    source = "../../modules/workload-pool"
+  }
+  variables {
+    name_prefix                 = "sky-personal"
+    vpc_id                      = "vpc-11111111"
+    data_subnet_ids             = ["subnet-11111111", "subnet-22222222"]
+    allocator_security_group_id = "sg-11111111"
+    instance_class              = "db.t4g.micro"
+    pool_id                     = "personal"
+    restore_snapshot_id         = "sky-personal-workload-pool-archive-20261129"
+  }
+  assert {
+    condition     = aws_db_instance.this.snapshot_identifier == var.restore_snapshot_id && aws_db_instance.this.deletion_protection && aws_db_instance.this.manage_master_user_password && !aws_db_instance.this.publicly_accessible
+    error_message = "Recovery must use the pinned workload snapshot with private access and deletion protection."
+  }
+}

@@ -45,10 +45,11 @@ resource "aws_db_parameter_group" "this" {
 }
 
 resource "aws_db_instance" "this" {
-  identifier     = local.identifier
-  engine         = "postgres"
-  engine_version = var.engine_version
-  instance_class = var.instance_class
+  identifier          = local.identifier
+  engine              = "postgres"
+  engine_version      = var.engine_version
+  instance_class      = var.instance_class
+  snapshot_identifier = var.restore_snapshot_id
 
   db_name                     = var.database_name
   username                    = var.master_username
@@ -80,5 +81,10 @@ resource "aws_db_instance" "this" {
 
   lifecycle {
     prevent_destroy = true
+    ignore_changes  = [snapshot_identifier]
+    precondition {
+      condition     = !var.archive_frozen
+      error_message = "Sky state RDS is archived. Use the personal Sky resume procedure."
+    }
   }
 }

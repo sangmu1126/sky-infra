@@ -84,6 +84,7 @@ resource "aws_db_instance" "this" {
   engine                          = "postgres"
   engine_version                  = var.engine_version
   instance_class                  = var.instance_class
+  snapshot_identifier             = var.restore_snapshot_id
   db_name                         = local.database
   username                        = "sky_pool_admin"
   manage_master_user_password     = true
@@ -109,5 +110,12 @@ resource "aws_db_instance" "this" {
     "sky-database-role" = "shared_workload"
     "sky-pool-id"       = var.pool_id
   }
-  lifecycle { prevent_destroy = true }
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [snapshot_identifier]
+    precondition {
+      condition     = !var.archive_frozen
+      error_message = "Sky workload RDS is archived. Use the personal Sky resume procedure."
+    }
+  }
 }

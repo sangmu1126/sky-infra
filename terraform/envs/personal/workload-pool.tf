@@ -12,6 +12,8 @@ module "workload_pool" {
   engine_version              = var.postgres_version
   connection_budget           = var.shared_workload_connection_budget
   multi_az                    = false
+  restore_snapshot_id         = var.sky_db_restore_snapshots.workload
+  archive_frozen              = var.sky_db_archive_frozen
 }
 
 # Explicit operator initialization over SSM. The bridge has no DB secrets IAM
