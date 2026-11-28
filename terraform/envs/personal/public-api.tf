@@ -148,7 +148,7 @@ resource "aws_ecs_service" "public_api" {
   name                               = "${var.name_prefix}-api"
   cluster                            = aws_ecs_cluster.outbox[0].id
   task_definition                    = aws_ecs_task_definition.public_api[0].arn
-  desired_count                      = 1
+  desired_count                      = var.sky_runtime_mode == "active" ? 1 : 0
   launch_type                        = "FARGATE"
   platform_version                   = "1.4.0"
   deployment_minimum_healthy_percent = 100

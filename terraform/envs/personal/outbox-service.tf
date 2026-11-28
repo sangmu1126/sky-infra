@@ -157,7 +157,7 @@ resource "aws_ecs_service" "outbox" {
   name                               = "${var.name_prefix}-outbox"
   cluster                            = aws_ecs_cluster.outbox[0].id
   task_definition                    = aws_ecs_task_definition.outbox[0].arn
-  desired_count                      = 1
+  desired_count                      = var.sky_runtime_mode == "active" ? 1 : 0
   launch_type                        = "FARGATE"
   platform_version                   = "1.4.0"
   deployment_minimum_healthy_percent = 0
